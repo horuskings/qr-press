@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>QR Scanner - Sam Kreasindo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { margin:0; font-family:sans-serif; background:#f5f5f5; display:flex; flex-direction:column; min-height:100vh; }
+    header { background:#1976d2; color:#fff; padding:16px; font-size:20px; text-align:center; }
+    #reader { width:100%; }
+    #result { font-size:18px; text-align:center; margin:10px; font-weight:bold; word-break:break-all; }
+    #status { display:none; margin:10px; padding:16px; border-radius:8px; font-size:20px; font-weight:bold; text-align:center; }
+    #status.ok { display:block; background:#c8e6c9; color:#1b5e20; }
+    #status.err { display:block; background:#ffcdd2; color:#b71c1c; }
+    #status.info { display:block; background:#fff3cd; color:#7a5b00; }
+    select, button { font-size:18px; padding:12px; margin:10px; width:calc(100% - 20px); border-radius:6px; }
+    #submitBtn { background:#4caf50; color:#fff; border:none; display:none; }
+    #submitBtn:disabled { background:#9e9e9e; }
+    #cancelBtn { background:#fff; color:#333; border:1px solid #bbb; display:none; }
+    #retryCam { background:#1976d2; color:#fff; border:none; display:none; }
+  </style>
+</head>
+<body>
+  <header>🚫 QR HANYA BISA DIGUNAKAN SEKALI</header>
+
+  <select id="operator">
+    <option value="">-- Pilih Operator --</option>
+    <option value="MAULANA">MAULANA</option>
+    <option value="PONDOK">PONDOK</option>
+    <option value="UCIS">UCIS</option>
+    <option value="TYO">TYO</option>
+    <option value="CEVI">CEVI</option>
+  </select>
+
+  <div id="status"></div>
+  <div id="reader"></div>
+  <button id="retryCam">📷 COBA NYALAKAN KAMERA LAGI</button>
+  <div id="result"></div>
+  <button id="submitBtn">✅ KIRIM</button>
+  <button id="cancelBtn">↩️ BATAL / SCAN ULANG</button>
+
+  <!-- Library dikunci ke versi 2.3.8; kalau jsDelivr gagal, pakai unpkg -->
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script>
+    if (typeof Html5Qrcode === 'undefined') {
+      document.write('<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"><\/script>');
+    }
+  </script>
+  <script>
+    // ===== PENGATURAN =====
+    const WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbwGYVqpy7N-qaUV5s5orEJPHck0jqzZjC5uYapEORGlsmvYlSsBWqDlrdE5UmxQhIjO/exec';   // URL web app Apps Script (.../exec)
+    const SCAN_KEY   = '42887f437b852c463d92b6cd'; // harus sama dengan Code.gs
+    // ======================
+
+    const $ = (id) => document.getElementById(id);
+    let lastScanned = '';
+    let sending = false;
+    let html5QrCode = null;
+
+    // Ingat operator terakhir di HP ini
+    try {
+      const saved = localStorage.getItem('qr_operator');
+      if (saved) $('operator').value = saved;
+    } catch (e) {}
+    $('operator').addEventListener('change', function () {
+      try { localStorage.setItem('qr_operator', this.value); } catch (e) {}
+    });
+
+    function showStatus(text, kind) {
+      const s = $('status');
+      s.className = kind;
+      s.innerHTML = text;
+    }
+
+    function resetScan() {
+      lastScanned = '';
+      $('result').textContent = '';
+      $('submitBtn').style.display = 'none';
+      $('cancelBtn').style.display = 'none';
+      $('submitBtn').disabled = false;
+      $('submitBtn').textContent = '✅ KIRIM';
+      try { html5QrCode && html5QrCode.resume(); } catch (e) {}
+    }
+
+    function onScanSuccess(decodedText) {
+      if (sending) return;
+      const cleaned = decodedText.trim(); // TANPA lowercase
+      if (!cleaned || cleaned === lastScanned) return;
+      lastScanned = cleaned;
+      try { html5QrCode.pause(true); } catch (e) {}
+      if (navigator.vibrate) navigator.vibrate(80);
+      $('status').className = '';
+      $('result').innerHTML = '📦 QR:<br><strong></strong>';
+      $('result').querySelector('strong').textContent = cleaned;
+      $('submitBtn').style.display = 'block';
+      $('cancelBtn').style.display = 'block';
+    }
+
+    $('cancelBtn').addEventListener('click', function () {
+      $('status').className = '';
+      resetScan();
+    });
+
+    $('submitBtn').addEventListener('click', async function () {
+      const operator = $('operator').value;
+      if (!operator || !lastScanned) {
+        showStatus('❗ Pilih operator dan scan QR dulu.', 'err');
+        return;
+      }
+      sending = true;
+      this.disabled = true;
+      this.textContent = 'Mengirim...';
+      try {
+        // Tanpa header khusus -> tidak ada preflight CORS
+        const res = await fetch(WEBAPP_URL, {
+          method: 'POST',
+          body: JSON.stringify({ key: SCAN_KEY, operator: operator, data: lastScanned })
+        });
+        const out = await res.json();
+        showStatus(out.msg, out.ok ? 'ok' : 'err');
+        if (navigator.vibrate) navigator.vibrate(out.ok ? 100 : [200, 100, 200]);
+        resetScan();
+      } catch (err) {
+        // Jaringan gagal: data TIDAK dihapus, operator bisa tekan KIRIM lagi
+        showStatus('⚠️ Gagal kirim (cek internet). Tekan KIRIM lagi.', 'err');
+        this.disabled = false;
+        this.textContent = '✅ KIRIM';
+      } finally {
+        sending = false;
+      }
+    });
+
+    function cameraError(err) {
+      const name = (err && (err.name || err)) + '';
+      let msg = '❌ Kamera tidak bisa dibuka.<br><small>' + name + '</small><br>';
+      if (/NotAllowed|Permission/i.test(name)) {
+        msg += 'Izinkan kamera: ketuk ikon di kiri alamat (🔒) &rarr; Kamera &rarr; Izinkan, lalu muat ulang.';
+      } else if (/NotFound|Overconstrained/i.test(name)) {
+        msg += 'Kamera belakang tidak ditemukan.';
+      } else if (/NotReadable/i.test(name)) {
+        msg += 'Kamera sedang dipakai aplikasi lain. Tutup aplikasi kamera lain lalu coba lagi.';
+      }
+      showStatus(msg, 'err');
+      $('retryCam').style.display = 'block';
+    }
+
+    async function startCamera() {
+      $('retryCam').style.display = 'none';
+      if (typeof Html5Qrcode === 'undefined') {
+        showStatus('❌ Library scanner gagal dimuat. Cek internet lalu muat ulang halaman.', 'err');
+        $('retryCam').style.display = 'block';
+        return;
+      }
+      if (!window.isSecureContext || !navigator.mediaDevices) {
+        showStatus('❌ Browser ini tidak mendukung kamera. Buka di Chrome.', 'err');
+        return;
+      }
+      try {
+        if (!html5QrCode) html5QrCode = new Html5Qrcode('reader');
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          onScanSuccess
+        );
+        if ($('status').className === 'err') $('status').className = '';
+      } catch (err) {
+        cameraError(err);
+      }
+    }
+
+    $('retryCam').addEventListener('click', function () {
+      if (typeof Html5Qrcode === 'undefined') { location.reload(); return; }
+      startCamera();
+    });
+
+    if (WEBAPP_URL.indexOf('https://') !== 0) {
+      showStatus('⚠️ WEBAPP_URL belum diisi.', 'info');
+    }
+    window.addEventListener('load', startCamera);
+  </script>
+</body>
+</html>
